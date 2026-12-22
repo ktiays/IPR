@@ -1,0 +1,12 @@
+module IPRCore {
+    requires cplusplus
+    umbrella "."
+    exclude header "RTree/RTree.h"
+    exclude header "MaxRects/MaxRectsBinPack.h"
+    exclude header "MaxRects/Rect.h"
+    exclude header "Rendering/RasterCache.h"
+    exclude header "Rendering/DrawBatcher.h"
+    exclude header "Rendering/CompositeBatcher.h"
+    exclude header "Rendering/TexturePoolStorage.h"
+    export *
+}

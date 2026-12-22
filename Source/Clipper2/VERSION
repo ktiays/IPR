@@ -1,0 +1,4 @@
+Clipper2 "2.0.1"
+Upstream: https://github.com/AngusJohnson/Clipper2
+Commit: f9c5eb6e14a59f6f5d65fbfb3564519a561cf4fd
+Vendored: CPP/Clipper2Lib (include + src), with a minimal `#include <iterator>` header fix in `clipper.core.h` for C++20 builds.

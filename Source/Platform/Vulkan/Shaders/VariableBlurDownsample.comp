@@ -1,0 +1,46 @@
+//
+//  Created by ktiays on 2026/11/11.
+//  Copyright (c) 2026 ktiays. All rights reserved.
+//
+
+#version 450
+
+#ifndef IPR_STORAGE_FORMAT
+#define IPR_STORAGE_FORMAT rgba8
+#endif
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D chainInput;
+layout(IPR_STORAGE_FORMAT, set = 0, binding = 1) writeonly uniform image2D chainLevel;
+
+layout(std430, set = 0, binding = 2) readonly buffer DownsampleUniformBuffer {
+    vec2 texel;
+    uint width;
+    uint height;
+} downsampleUniforms;
+
+// 9-tap separable binomial kernel [1/4, 1/2, 1/4] (x) [1/4, 1/2, 1/4].
+vec4 combineBinomial3x3(vec4 center, vec4 cardinalSum, vec4 diagonalSum) {
+    return center * 0.25 + cardinalSum * 0.125 + diagonalSum * 0.0625;
+}
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= downsampleUniforms.width || gid.y >= downsampleUniforms.height) {
+        return;
+    }
+    vec2 centerUV = (vec2(gid) + 0.5) * downsampleUniforms.texel;
+    vec2 stepX = vec2(downsampleUniforms.texel.x, 0.0);
+    vec2 stepY = vec2(0.0, downsampleUniforms.texel.y);
+    vec4 center = textureLod(chainInput, centerUV, 0.0);
+    vec4 cardinalSum = textureLod(chainInput, centerUV - stepX, 0.0) +
+        textureLod(chainInput, centerUV + stepX, 0.0) +
+        textureLod(chainInput, centerUV - stepY, 0.0) +
+        textureLod(chainInput, centerUV + stepY, 0.0);
+    vec4 diagonalSum = textureLod(chainInput, centerUV - stepX - stepY, 0.0) +
+        textureLod(chainInput, centerUV - stepX + stepY, 0.0) +
+        textureLod(chainInput, centerUV + stepX - stepY, 0.0) +
+        textureLod(chainInput, centerUV + stepX + stepY, 0.0);
+    imageStore(chainLevel, ivec2(gid), combineBinomial3x3(center, cardinalSum, diagonalSum));
+}

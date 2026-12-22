@@ -1,0 +1,95 @@
+//
+//  Created by ktiays on 2026/11/17.
+//  Copyright (c) 2026 ktiays. All rights reserved.
+//
+
+#version 450
+
+#ifndef IPR_LUMA_PASS
+#define IPR_LUMA_PASS 0
+#endif
+
+struct BackdropLumaUniforms {
+    uint originX;
+    uint originY;
+    uint boundsX;
+    uint boundsY;
+    uint iterations;
+    uint threadGroupCount;
+    uint padding0;
+    uint padding1;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer UniformBuffer {
+    BackdropLumaUniforms uniforms;
+};
+
+shared vec4 tgMem[256];
+
+#if IPR_LUMA_PASS == 0
+
+layout(set = 0, binding = 1) uniform sampler2D sourceTexture;
+
+layout(std430, set = 0, binding = 2) writeonly buffer PartialBuffer {
+    vec4 partialSums[];
+};
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+void main() {
+    uint lid = gl_LocalInvocationIndex;
+    vec4 sum = vec4(0.0);
+    uvec2 pos = uvec2(gl_GlobalInvocationID.x * 8u + uniforms.originX, gl_GlobalInvocationID.y + uniforms.originY);
+    for (uint index = 0u; index < 8u; ++index) {
+        if (pos.x < uniforms.boundsX && pos.y < uniforms.boundsY) {
+            sum += texelFetch(sourceTexture, ivec2(pos), 0);
+            pos.x += 1u;
+        }
+    }
+    tgMem[lid] = sum;
+    barrier();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (lid < stride) {
+            tgMem[lid] += tgMem[lid + stride];
+        }
+        barrier();
+    }
+    if (lid == 0u) {
+        partialSums[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = tgMem[0];
+    }
+}
+
+#else
+
+layout(std430, set = 0, binding = 1) readonly buffer SumInputBuffer {
+    vec4 sumInputs[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer DestinationBuffer {
+    vec4 destination[];
+};
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+void main() {
+    uint lid = gl_LocalInvocationIndex;
+    uint start = lid * uniforms.iterations;
+    uint end = min(start + uniforms.iterations, uniforms.threadGroupCount);
+    vec4 sum = vec4(0.0);
+    for (uint index = start; index < end; ++index) {
+        sum += sumInputs[index];
+    }
+    tgMem[lid] = sum;
+    barrier();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (lid < stride) {
+            tgMem[lid] += tgMem[lid + stride];
+        }
+        barrier();
+    }
+    if (lid == 0u) {
+        destination[0] = tgMem[0];
+    }
+}
+
+#endif

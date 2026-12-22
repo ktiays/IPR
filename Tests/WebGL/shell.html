@@ -1,0 +1,107 @@
+<!doctype html>
+<!--
+Created by ktiays on 2026/11/24.
+Copyright (c) 2026 ktiays. All rights reserved.
+-->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>IPR WebGL 2 Tests</title>
+    <style>
+        body {
+            margin: 24px;
+            background: #0f1217;
+            color: #e4e8f0;
+            font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        #canvas {
+            width: 128px;
+            height: 128px;
+            border: 1px solid #2a303c;
+            display: block;
+            margin-bottom: 16px;
+        }
+        #results {
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas" width="128" height="128"></canvas>
+    <pre id="results">Running IPR WebGL 2 tests…</pre>
+    <script>
+        function renderTestDOM() {
+            const state = window['iprTestResults'];
+            const header = state.done
+                ? ('FINAL_SUMMARY: ' + state.passed + '/' + state.total + ' passed, ' + state.failures + ' failed (' + state.adapter + ')')
+                : ('RUNNING (' + state.passed + '/' + state.total + ' passed, ' + state.failures + ' failed) — current: ' + (state.current || 'starting'));
+            document.getElementById('results').textContent = header + '\n\n' + state.log.join('\n');
+        }
+        window['iprTestResults'] = {
+            done: false,
+            current: '',
+            total: 0,
+            passed: 0,
+            failures: 0,
+            failedCases: [],
+            log: [],
+        };
+        window['iprBeginTest'] = function(suite, name) {
+            const state = window['iprTestResults'];
+            state.current = suite + '.' + name;
+            renderTestDOM();
+        };
+        window['iprLogDiagnostic'] = function(text) {
+            const state = window['iprTestResults'];
+            state.log.push('[DIAG] ' + text);
+            console.error('IPR_DIAG: ' + text);
+            renderTestDOM();
+        };
+        window['iprRecordTestResult'] = function(suite, name, passed, message) {
+            const state = window['iprTestResults'];
+            state.total += 1;
+            const fullName = suite + '.' + name;
+            if (passed) {
+                state.passed += 1;
+                state.log.push('[PASS] ' + fullName);
+            } else {
+                state.failures += 1;
+                state.failedCases.push({ name: fullName, error: message });
+                state.log.push('[FAIL] ' + fullName + ': ' + message);
+                console.error('[FAIL] ' + fullName + ': ' + message);
+            }
+            renderTestDOM();
+        };
+        window['iprFinishTests'] = function(adapter) {
+            const state = window['iprTestResults'];
+            state.adapter = adapter;
+            state.current = 'done';
+            state.done = true;
+            renderTestDOM();
+            const summary = state.passed + '/' + state.total + ' passed, ' + state.failures + ' failed (' + adapter + ')';
+            console.log('IPR_WEBGL_TESTS ' + summary);
+        };
+        window.addEventListener('error', (event) => {
+            const state = window['iprTestResults'];
+            state.log.push('[UNCAUGHT_ERROR] ' + (event.message || String(event.error || event)));
+            renderTestDOM();
+        });
+        window.addEventListener('unhandledrejection', (event) => {
+            const state = window['iprTestResults'];
+            state.log.push('[UNHANDLED_REJECTION] ' + String(event.reason));
+            renderTestDOM();
+        });
+        var Module = {
+            canvas: document.getElementById('canvas'),
+            print: (text) => console.log(text),
+            printErr: (text) => {
+                const state = window['iprTestResults'];
+                state.log.push('[STDERR] ' + text);
+                console.error(text);
+                renderTestDOM();
+            },
+        };
+    </script>
+    {{{ SCRIPT }}}
+</body>
+</html>

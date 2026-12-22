@@ -1,0 +1,383 @@
+//
+//  Created by ktiays on 2026/11/11.
+//  Copyright (c) 2026 ktiays. All rights reserved.
+//
+
+#version 450
+
+// Path field compute kernel (`Metal/Shaders/PathField.metal`, `WebGPU/Shaders/PathField.wgsl`).
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(constant_id = 0) const uint kOutputFormat = 0u;
+
+const uint kTileSize = 16u;
+const uint kCandidateCapacity = 2044u;
+const uint kMaxPixelEdges = 8u;
+const uint kSetFill = 1u;
+const uint kSetStroke = 2u;
+const float kInfinity = 3.402823466e+38;
+
+const uint kOutputBGRA8Unorm = 0u;
+const uint kOutputRGBA16Unorm = 1u;
+const uint kOutputRGBA16Float = 2u;
+const uint kOutputRGBA8Unorm = 3u;
+
+struct PathSegment {
+    vec2 a;
+    vec2 b;
+    uint fieldSet;
+    uint padding;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer ParametersBuffer {
+    uint width;
+    uint height;
+    uint segmentCount;
+    uint rowTexels;
+    vec2 origin;
+    vec2 padding;
+    vec4 fillColor;
+    vec4 strokeColor;
+} parameters;
+
+layout(std430, set = 0, binding = 1) readonly buffer SegmentBuffer {
+    PathSegment segments[];
+};
+
+layout(std430, set = 0, binding = 2) buffer OutputBuffer {
+    uint outputWords[];
+};
+
+shared uint tileList[kCandidateCapacity];
+shared uint tileCount;
+shared uint tileOverflow;
+shared int rowWindingFill;
+shared int rowWindingStroke;
+
+vec4 segmentBox(PathSegment s) {
+    return vec4(min(s.a, s.b), max(s.a, s.b));
+}
+
+vec2 xRange(PathSegment s, float yLo, float yHi) {
+    float ay = s.a.y;
+    float by = s.b.y;
+    float lo = max(min(ay, by), yLo);
+    float hi = min(max(ay, by), yHi);
+    if (hi < lo || (hi == lo && ay != by && (lo == max(ay, by) || hi == min(ay, by)) && hi != max(ay, by))) {
+        return vec2(kInfinity, -kInfinity);
+    }
+    if (ay == by) {
+        if (ay >= yLo && ay < yHi) {
+            return vec2(min(s.a.x, s.b.x), max(s.a.x, s.b.x));
+        }
+        return vec2(kInfinity, -kInfinity);
+    }
+    if (hi <= lo) {
+        return vec2(kInfinity, -kInfinity);
+    }
+    float m = (s.b.x - s.a.x) / (by - ay);
+    float x0 = s.a.x + (lo - ay) * m;
+    float x1 = s.a.x + (hi - ay) * m;
+    return vec2(min(x0, x1), max(x0, x1));
+}
+
+float edgeAreaIn(PathSegment segment, vec2 pixelOrigin, float rangeLoIn, float rangeHiIn) {
+    PathSegment s = segment;
+    s.a -= pixelOrigin;
+    s.b -= pixelOrigin;
+    float rangeLo = rangeLoIn - pixelOrigin.y;
+    float rangeHi = rangeHiIn - pixelOrigin.y;
+    float ay = s.a.y;
+    float by = s.b.y;
+    if (ay == by) {
+        return 0.0;
+    }
+    float edgeSign = (by > ay) ? 1.0 : -1.0;
+    float yLo = max(max(min(ay, by), 0.0), rangeLo);
+    float yHi = min(min(max(ay, by), 1.0), rangeHi);
+    if (yHi <= yLo) {
+        return 0.0;
+    }
+    float m = (s.b.x - s.a.x) / (by - ay);
+    float c = s.a.x - m * ay;
+    float ys[4] = float[4](yLo, yLo, yHi, yHi);
+    if (m != 0.0) {
+        float y0 = -c / m;
+        float y1 = (1.0 - c) / m;
+        ys[1] = clamp(min(y0, y1), yLo, yHi);
+        ys[2] = clamp(max(y0, y1), yLo, yHi);
+    }
+    float result = 0.0;
+    for (int k = 0; k < 3; k += 1) {
+        float ya = ys[k];
+        float yb = ys[k + 1];
+        if (yb <= ya) {
+            continue;
+        }
+        float ym = 0.5 * (ya + yb);
+        float xm = clamp(m * ym + c, 0.0, 1.0);
+        result += xm * (yb - ya);
+    }
+    return edgeSign * result;
+}
+
+float edgeArea(PathSegment s, vec2 pixelOrigin) {
+    return edgeAreaIn(s, pixelOrigin, -kInfinity, kInfinity);
+}
+
+float pairArea(PathSegment eIn, PathSegment fIn, vec2 pixelOrigin) {
+    PathSegment e = eIn;
+    PathSegment f = fIn;
+    e.a -= pixelOrigin;
+    e.b -= pixelOrigin;
+    f.a -= pixelOrigin;
+    f.b -= pixelOrigin;
+    if (e.a.y == e.b.y || f.a.y == f.b.y) {
+        return 0.0;
+    }
+    float yLo = max(max(min(e.a.y, e.b.y), min(f.a.y, f.b.y)), 0.0);
+    float yHi = min(min(max(e.a.y, e.b.y), max(f.a.y, f.b.y)), 1.0);
+    if (yHi <= yLo) {
+        return 0.0;
+    }
+    float pairSign = ((e.b.y > e.a.y) ? 1.0 : -1.0) * ((f.b.y > f.a.y) ? 1.0 : -1.0);
+    float me = (e.b.x - e.a.x) / (e.b.y - e.a.y);
+    float ce = e.a.x - me * e.a.y;
+    float mf = (f.b.x - f.a.x) / (f.b.y - f.a.y);
+    float cf = f.a.x - mf * f.a.y;
+    float ys[7];
+    ys[0] = yLo;
+    ys[6] = yHi;
+    ys[1] = (me != mf) ? clamp((cf - ce) / (me - mf), yLo, yHi) : yLo;
+    ys[2] = (me != 0.0) ? clamp(-ce / me, yLo, yHi) : yLo;
+    ys[3] = (me != 0.0) ? clamp((1.0 - ce) / me, yLo, yHi) : yLo;
+    ys[4] = (mf != 0.0) ? clamp(-cf / mf, yLo, yHi) : yLo;
+    ys[5] = (mf != 0.0) ? clamp((1.0 - cf) / mf, yLo, yHi) : yLo;
+    const uvec2 pairs[9] = uvec2[9](
+        uvec2(1u, 2u), uvec2(4u, 5u), uvec2(3u, 5u), uvec2(3u, 4u), uvec2(1u, 4u),
+        uvec2(1u, 3u), uvec2(2u, 5u), uvec2(2u, 4u), uvec2(2u, 3u)
+    );
+    for (uint p = 0u; p < 9u; p += 1u) {
+        uint i = pairs[p].x;
+        uint j = pairs[p].y;
+        float lo = min(ys[i], ys[j]);
+        float hi = max(ys[i], ys[j]);
+        ys[i] = lo;
+        ys[j] = hi;
+    }
+    float result = 0.0;
+    for (int k = 0; k < 6; k += 1) {
+        float ya = ys[k];
+        float yb = ys[k + 1];
+        if (yb <= ya) {
+            continue;
+        }
+        float ym = 0.5 * (ya + yb);
+        float g = clamp(min(me * ym + ce, mf * ym + cf), 0.0, 1.0);
+        result += g * (yb - ya);
+    }
+    return pairSign * result;
+}
+
+float pairAreaClassified(PathSegment e, bool eRight, PathSegment f, bool fRight, vec2 pixelOrigin) {
+    if (eRight && fRight) {
+        if (e.a.y == e.b.y || f.a.y == f.b.y) {
+            return 0.0;
+        }
+        float yLo = max(max(min(e.a.y, e.b.y), min(f.a.y, f.b.y)), pixelOrigin.y);
+        float yHi = min(min(max(e.a.y, e.b.y), max(f.a.y, f.b.y)), pixelOrigin.y + 1.0);
+        float pairSign = ((e.b.y > e.a.y) ? 1.0 : -1.0) * ((f.b.y > f.a.y) ? 1.0 : -1.0);
+        return (yHi > yLo) ? (pairSign * (yHi - yLo)) : 0.0;
+    }
+    if (eRight) {
+        float edgeSign = (e.b.y > e.a.y) ? 1.0 : -1.0;
+        return edgeSign * edgeAreaIn(f, pixelOrigin, min(e.a.y, e.b.y), max(e.a.y, e.b.y));
+    }
+    if (fRight) {
+        float edgeSign = (f.b.y > f.a.y) ? 1.0 : -1.0;
+        return edgeSign * edgeAreaIn(e, pixelOrigin, min(f.a.y, f.b.y), max(f.a.y, f.b.y));
+    }
+    return pairArea(e, f, pixelOrigin);
+}
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    uint tindex = gl_LocalInvocationIndex;
+    uint segmentCount = parameters.segmentCount;
+    vec2 origin = parameters.origin;
+    vec2 tileOrigin = vec2(gl_WorkGroupID.xy) * float(kTileSize) + origin;
+    vec4 tileRect = vec4(tileOrigin, tileOrigin + float(kTileSize));
+
+    if (tindex == 0u) {
+        tileCount = 0u;
+        tileOverflow = 0u;
+        rowWindingFill = 0;
+        rowWindingStroke = 0;
+    }
+    memoryBarrierShared();
+    barrier();
+
+    uint threads = kTileSize * kTileSize;
+    int localWindingFill = 0;
+    int localWindingStroke = 0;
+    for (uint i = tindex; i < segmentCount; i += threads) {
+        PathSegment s = segments[i];
+        vec4 box = segmentBox(s);
+        bool rowsOverlap = box.y < tileRect.w && box.w > tileRect.y;
+        if (!rowsOverlap) {
+            continue;
+        }
+        vec2 xr = xRange(s, tileRect.y, tileRect.w);
+        if (xr.y < tileRect.x) {
+            continue;
+        }
+        bool touchesX = xr.x < tileRect.z;
+        bool vertexInBand = (box.y > tileRect.y && box.y < tileRect.w) || (box.w > tileRect.y && box.w < tileRect.w);
+        if (touchesX || vertexInBand) {
+            uint slot = atomicAdd(tileCount, 1u);
+            if (slot < kCandidateCapacity) {
+                tileList[slot] = i;
+            } else {
+                atomicExchange(tileOverflow, 1u);
+            }
+            continue;
+        }
+        int crossing = (s.b.y > s.a.y) ? 1 : -1;
+        if (s.fieldSet == kSetFill) {
+            localWindingFill += crossing;
+        } else if (s.fieldSet == kSetStroke) {
+            localWindingStroke += crossing;
+        }
+    }
+    if (localWindingFill != 0) {
+        atomicAdd(rowWindingFill, localWindingFill);
+    }
+    if (localWindingStroke != 0) {
+        atomicAdd(rowWindingStroke, localWindingStroke);
+    }
+    memoryBarrierShared();
+    barrier();
+
+    bool tileFull = tileOverflow != 0u;
+    uint listedCount = tileFull ? segmentCount : tileCount;
+    int backdropFillWinding = tileFull ? 0 : rowWindingFill;
+    int backdropStrokeWinding = tileFull ? 0 : rowWindingStroke;
+
+    if (gid.x >= parameters.width || gid.y >= parameters.height) {
+        return;
+    }
+
+    vec2 pixelOrigin = vec2(gid) + origin;
+    vec4 pixelRect = vec4(pixelOrigin, pixelOrigin + 1.0);
+    float sumFill = 0.0;
+    float sumStroke = 0.0;
+    int spanFill = 0;
+    int spanStroke = 0;
+    uint fillEdges[kMaxPixelEdges];
+    uint strokeEdges[kMaxPixelEdges];
+    uint fillCount = 0u;
+    uint strokeCount = 0u;
+    bool listed = true;
+    for (uint k = 0u; k < listedCount; k += 1u) {
+        uint i = tileFull ? k : tileList[k];
+        PathSegment s = segments[i];
+        vec2 xr = xRange(s, pixelRect.y, pixelRect.w);
+        if (xr.y < pixelRect.x || s.a.y == s.b.y) {
+            continue;
+        }
+        bool spansRow = min(s.a.y, s.b.y) <= pixelRect.y && max(s.a.y, s.b.y) >= pixelRect.w;
+        bool right = xr.x >= pixelRect.z;
+        int crossing = (s.b.y > s.a.y) ? 1 : -1;
+        if (right && spansRow) {
+            if (s.fieldSet == kSetFill) {
+                spanFill += crossing;
+            } else if (s.fieldSet == kSetStroke) {
+                spanStroke += crossing;
+            }
+            continue;
+        }
+        float a = edgeArea(s, pixelOrigin);
+        uint tag = right ? 0x80000000u : 0u;
+        if (s.fieldSet == kSetFill) {
+            sumFill += a;
+            if (fillCount < kMaxPixelEdges) {
+                fillEdges[fillCount] = i | tag;
+                fillCount += 1u;
+            } else {
+                listed = false;
+            }
+        } else if (s.fieldSet == kSetStroke) {
+            sumStroke += a;
+            if (strokeCount < kMaxPixelEdges) {
+                strokeEdges[strokeCount] = i | tag;
+                strokeCount += 1u;
+            } else {
+                listed = false;
+            }
+        }
+    }
+    float wF = float(backdropFillWinding + spanFill);
+    float wS = float(backdropStrokeWinding + spanStroke);
+    float areaFill = clamp(wF + sumFill, 0.0, 1.0);
+    float areaStroke = clamp(wS + sumStroke, 0.0, 1.0);
+
+    float areaBoth = 0.0;
+    if (areaFill > 0.0 && areaStroke > 0.0) {
+        float pairs = 0.0;
+        if (listed) {
+            for (uint a = 0u; a < fillCount; a += 1u) {
+                PathSegment e = segments[fillEdges[a] & 0x7FFFFFFFu];
+                bool eRight = (fillEdges[a] & 0x80000000u) != 0u;
+                for (uint b = 0u; b < strokeCount; b += 1u) {
+                    PathSegment f = segments[strokeEdges[b] & 0x7FFFFFFFu];
+                    bool fRight = (strokeEdges[b] & 0x80000000u) != 0u;
+                    pairs += pairAreaClassified(e, eRight, f, fRight, pixelOrigin);
+                }
+            }
+        } else {
+            for (uint ka = 0u; ka < listedCount; ka += 1u) {
+                PathSegment e = segments[tileFull ? ka : tileList[ka]];
+                if (e.fieldSet != kSetFill || e.a.y == e.b.y) {
+                    continue;
+                }
+                vec2 xe = xRange(e, pixelRect.y, pixelRect.w);
+                bool eSpans = min(e.a.y, e.b.y) <= pixelRect.y && max(e.a.y, e.b.y) >= pixelRect.w;
+                bool eRight = xe.x >= pixelRect.z;
+                if (xe.y < pixelRect.x || (eRight && eSpans)) {
+                    continue;
+                }
+                for (uint kb = 0u; kb < listedCount; kb += 1u) {
+                    PathSegment f = segments[tileFull ? kb : tileList[kb]];
+                    if (f.fieldSet != kSetStroke || f.a.y == f.b.y) {
+                        continue;
+                    }
+                    vec2 xf = xRange(f, pixelRect.y, pixelRect.w);
+                    bool fSpans = min(f.a.y, f.b.y) <= pixelRect.y && max(f.a.y, f.b.y) >= pixelRect.w;
+                    bool fRight = xf.x >= pixelRect.z;
+                    if (xf.y < pixelRect.x || (fRight && fSpans)) {
+                        continue;
+                    }
+                    pairs += pairAreaClassified(e, eRight, f, fRight, pixelOrigin);
+                }
+            }
+        }
+        areaBoth = wF * wS + wS * sumFill + wF * sumStroke + pairs;
+        areaBoth = clamp(areaBoth, 0.0, min(areaFill, areaStroke));
+    }
+
+    vec4 color = parameters.strokeColor * areaStroke +
+        parameters.fillColor * (areaFill - parameters.strokeColor.a * areaBoth);
+    uint texel = gid.y * parameters.rowTexels + gid.x;
+    if (kOutputFormat == kOutputBGRA8Unorm) {
+        outputWords[texel] = packUnorm4x8(color.bgra);
+    } else if (kOutputFormat == kOutputRGBA8Unorm) {
+        outputWords[texel] = packUnorm4x8(color.rgba);
+    } else if (kOutputFormat == kOutputRGBA16Unorm) {
+        outputWords[2u * texel] = packUnorm2x16(color.rg);
+        outputWords[2u * texel + 1u] = packUnorm2x16(color.ba);
+    } else {
+        outputWords[2u * texel] = packHalf2x16(color.rg);
+        outputWords[2u * texel + 1u] = packHalf2x16(color.ba);
+    }
+}

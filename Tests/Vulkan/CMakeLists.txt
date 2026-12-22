@@ -1,0 +1,42 @@
+# Created by ktiays on 2026/10/4.
+# Copyright (c) 2026 ktiays. All rights reserved.
+
+cmake_minimum_required(VERSION 3.20)
+project(IPRVulkanResourceTests LANGUAGES CXX)
+
+# Standalone checks do not build Core. Host cases instrument Vulkan; Android also runs the driver.
+# Point IPR_VULKAN_HEADERS at Vulkan-Headers/include or an Android NDK sysroot/usr/include.
+set(IPR_VULKAN_HEADERS "" CACHE PATH "Directory containing vulkan and vk_video headers")
+if(ANDROID AND NOT IPR_VULKAN_HEADERS)
+    set(IPR_VULKAN_HEADERS "${CMAKE_SYSROOT}/usr/include")
+endif()
+if(NOT EXISTS "${IPR_VULKAN_HEADERS}/vulkan/vulkan.h")
+    message(FATAL_ERROR "Set IPR_VULKAN_HEADERS to the directory containing vulkan/vulkan.h")
+endif()
+# Do not put an Android sysroot on the host include path: its C headers belong to Android.
+file(COPY "${IPR_VULKAN_HEADERS}/vulkan" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/headers")
+if(EXISTS "${IPR_VULKAN_HEADERS}/vk_video")
+    file(COPY "${IPR_VULKAN_HEADERS}/vk_video" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/headers")
+endif()
+get_filename_component(IPR_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include("${IPR_ROOT}/Source/Platform/Vulkan/Resources.cmake")
+target_include_directories(IPRVulkanResources SYSTEM PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/headers")
+enable_testing()
+foreach(component MappedBuffer FrameCommands ShaderModule Texture TextureSampling DeviceMemory Surface Enumeration)
+    add_executable(${component}Tests ${component}Tests.cpp)
+    target_link_libraries(${component}Tests PRIVATE IPRVulkanResources)
+    target_compile_features(${component}Tests PRIVATE cxx_std_20)
+    target_compile_definitions(${component}Tests PRIVATE $<$<CONFIG:Debug>:IPR_DEBUG=1>)
+    target_include_directories(${component}Tests PRIVATE "${IPR_ROOT}/Tests")
+    set_target_properties(${component}Tests PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME ${component}Tests COMMAND ${component}Tests)
+endforeach()
+if(ANDROID)
+    add_executable(DeviceMemoryDeviceTests DeviceMemoryDeviceTests.cpp)
+    target_compile_features(DeviceMemoryDeviceTests PRIVATE cxx_std_20)
+    target_compile_definitions(DeviceMemoryDeviceTests PRIVATE $<$<CONFIG:Debug>:IPR_DEBUG=1>)
+    target_include_directories(DeviceMemoryDeviceTests PRIVATE "${IPR_ROOT}/Tests")
+    target_link_libraries(DeviceMemoryDeviceTests PRIVATE IPRVulkanResources)
+    set_target_properties(DeviceMemoryDeviceTests PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME DeviceMemoryDeviceTests COMMAND DeviceMemoryDeviceTests)
+endif()
