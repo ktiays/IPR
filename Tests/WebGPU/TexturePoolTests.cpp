@@ -159,6 +159,30 @@ void testSurfacesDescribeTheirTextures() {
     CHECK_EQUAL(table.endFrame(), 0u);
 }
 
+void testPersistentSurfaceReturnDoesNotChainSurfaces() {
+    Device &device = sharedDevice();
+    TexturePool pool(device.device(), device.capabilities());
+    SurfaceTable table;
+    const TextureDescriptor descriptor{PixelFormat::BGRA8Unorm, TextureUsage::RenderTarget | TextureUsage::ShaderRead};
+
+    // Repeatedly checking out a pooled texture as a Surface, promoting it to persistent use, and returning
+    // it via `sharedTexture(surface)` must hand the pool the Texture's own shared_ptr rather than an
+    // aliasing reference to the retiring Surface (which would leak Surfaces and recurse in ~Surface()).
+    for (int iteration = 0; iteration < 5000; ++iteration) {
+        rendering::SurfaceRef surface = table.checkOut(pool.acquireTexture(64, 64, descriptor), 64, 64);
+        CHECK(surface != nullptr);
+        CHECK(pool.removeTextureForPersistentUse(sharedTexture(surface)));
+        table.setLifetime(texture(surface), rendering::SurfaceLifetime::persistent);
+        CHECK(pool.returnTextureFromPersistentUse(sharedTexture(surface)));
+        table.setLifetime(texture(surface), rendering::SurfaceLifetime::frame);
+        surface.reset();
+        CHECK_EQUAL(table.endFrame(), 0u);
+        CHECK_EQUAL(table.registry().liveCount(), 0u);
+    }
+    pool.purge();
+    CHECK_EQUAL(table.registry().liveCount(), 0u);
+}
+
 } // namespace
 
 int main() {
@@ -170,5 +194,6 @@ int main() {
         {"MipmappedTexturesHaveExactSizeAndFullChain", testMipmappedTexturesHaveExactSizeAndFullChain},
         {"PersistentUseLeavesThePool", testPersistentUseLeavesThePool},
         {"SurfacesDescribeTheirTextures", testSurfacesDescribeTheirTextures},
+        {"PersistentSurfaceReturnDoesNotChainSurfaces", testPersistentSurfaceReturnDoesNotChainSurfaces},
     });
 }

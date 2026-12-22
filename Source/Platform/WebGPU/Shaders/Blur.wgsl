@@ -53,8 +53,9 @@ fn blurSample(texcoord: vec2f) -> vec4f {
 fn blurSampleClamped(texcoord: vec2f, minUV: vec2f) -> vec4f {
     var color = textureSampleLevel(texture0, linearSampler, max(texcoord, minUV), 0.0);
     if ((u.hasCenter & 2) != 0) {
-        let p = texcoord * vec2f(textureDimensions(texture0));
-        let fade = clamp(p + 0.5, vec2f(0.0), vec2f(1.0));
+        let size = vec2f(textureDimensions(texture0));
+        let p = texcoord * size;
+        let fade = clamp(p + 0.5, vec2f(0.0), vec2f(1.0)) * clamp(size + 0.5 - p, vec2f(0.0), vec2f(1.0));
         color *= fade.x * fade.y;
     }
     return color;

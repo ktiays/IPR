@@ -78,10 +78,6 @@ struct DrawUniforms {
 };
 static_assert(sizeof(DrawUniforms) == 192, "std140 layout of VariableBlurUniforms");
 
-std::shared_ptr<Texture> sharedTexture(const SurfaceRef &surface) {
-    return std::shared_ptr<Texture>(surface, texture(surface));
-}
-
 ProgramCache::Builder variableBlurBuilder(uint32_t kind) {
     return [kind]() {
         ProgramDescription description;

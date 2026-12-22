@@ -22,7 +22,7 @@ namespace ipr::webgl {
 /// Every offscreen texture keeps IPR's top-left convention: logical row 0 is texture row 0, which the
 /// vertex shaders reach by negating clip-space y. The canvas's drawing buffer (`defaultFramebuffer`) is
 /// bottom-up and cannot be sampled; frames reach it through one flipping blit.
-class Texture {
+class Texture : public std::enable_shared_from_this<Texture> {
 public:
     struct Descriptor {
         uint32_t width = 0;
@@ -99,6 +99,13 @@ private:
 /// The texture a surface stands for; null for no surface.
 inline Texture *texture(const rendering::SurfaceRef &surface) {
     return surface ? static_cast<Texture *>(surface->backendObject()) : nullptr;
+}
+
+/// The owning `shared_ptr<Texture>` a surface stands for (never aliasing the `Surface` itself, so
+/// returning a pooled texture from persistent use cannot chain `Surface` lifetimes across frames).
+inline std::shared_ptr<Texture> sharedTexture(const rendering::SurfaceRef &surface) {
+    Texture *object = texture(surface);
+    return object ? object->shared_from_this() : nullptr;
 }
 
 /// The number of levels of a full mipmap chain for a `width` × `height` texture.

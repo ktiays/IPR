@@ -119,14 +119,15 @@ std::shared_ptr<Texture> Texture::leadingLevels(const std::shared_ptr<Texture> &
     if (levelCount == source->mipLevelCount_) {
         return source;
     }
-    const uint64_t id = (source->id_ & ~uint64_t{0xff}) | static_cast<uint64_t>(levelCount & 0xff);
+    const std::shared_ptr<Texture> root = source->source_ ? source->source_ : source;
+    const uint64_t id = (root->id_ & ~uint64_t{0xff}) | static_cast<uint64_t>(levelCount & 0xff);
     std::shared_ptr<Texture> result(new Texture(id));
-    result->source_ = source;
-    result->texture_ = source->texture_;
-    result->width_ = source->width_;
-    result->height_ = source->height_;
-    result->format_ = source->format_;
-    result->usage_ = source->usage_;
+    result->source_ = root;
+    result->texture_ = root->texture_;
+    result->width_ = root->width_;
+    result->height_ = root->height_;
+    result->format_ = root->format_;
+    result->usage_ = root->usage_;
     result->mipLevelCount_ = levelCount;
     return result;
 }

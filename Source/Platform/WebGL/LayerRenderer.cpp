@@ -28,10 +28,6 @@ double monotonicSeconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-std::shared_ptr<Texture> sharedTexture(const SurfaceRef &surface) {
-    return std::shared_ptr<Texture>(surface, texture(surface));
-}
-
 ContentRasterizer &rasterizer(const ContentHandle &content) {
     return *static_cast<ContentRasterizer *>(content.get());
 }

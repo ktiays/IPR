@@ -163,6 +163,33 @@ void testRepeatedTextureUploadAfterSwitchingActiveTextureUnit() {
     requireNoDeviceErrors(baseline);
 }
 
+void testPersistentSurfaceReturnDoesNotChainSurfaces() {
+    Device &device = sharedDevice();
+    const uint64_t baseline = device.errorCount();
+    TexturePool pool(device.capabilities());
+    SurfaceTable table;
+
+    for (int iteration = 0; iteration < 5000; ++iteration) {
+        rendering::SurfaceRef surface = table.checkOut(
+            pool.acquireTexture(64, 64, TextureFormat::RGBA8, TextureUsage::RenderTarget | TextureUsage::ShaderRead),
+            64,
+            64
+        );
+        CHECK(surface != nullptr);
+        CHECK(pool.removeTextureForPersistentUse(sharedTexture(surface)));
+        table.setLifetime(texture(surface), rendering::SurfaceLifetime::persistent);
+        CHECK(pool.returnTextureFromPersistentUse(sharedTexture(surface)));
+        table.setLifetime(texture(surface), rendering::SurfaceLifetime::frame);
+        surface.reset();
+        CHECK_EQUAL(table.endFrame(), 0u);
+        CHECK_EQUAL(table.registry().liveCount(), 0u);
+    }
+    pool.purge();
+    CHECK_EQUAL(table.registry().liveCount(), 0u);
+
+    requireNoDeviceErrors(baseline);
+}
+
 } // namespace
 
 namespace iprtest {
@@ -171,6 +198,7 @@ void registerTextureAndPoolTests(std::vector<NamedSuiteCase> &cases) {
     cases.push_back({"TextureAndPool", "TextureCreationUploadAndLeadingLevelsAliasIdentity", testTextureCreationUploadAndLeadingLevelsAliasIdentity});
     cases.push_back({"TextureAndPool", "TexturePoolBucketingReusePersistenceAndEviction", testTexturePoolBucketingReusePersistenceAndEviction});
     cases.push_back({"TextureAndPool", "RepeatedTextureUploadAfterSwitchingActiveTextureUnit", testRepeatedTextureUploadAfterSwitchingActiveTextureUnit});
+    cases.push_back({"TextureAndPool", "PersistentSurfaceReturnDoesNotChainSurfaces", testPersistentSurfaceReturnDoesNotChainSurfaces});
 }
 
 } // namespace iprtest

@@ -75,11 +75,6 @@ struct DrawUniforms {
 };
 static_assert(sizeof(DrawUniforms) == 192, "WGSL's storage layout of VariableBlurUniforms");
 
-/// The texture a pooled surface stands for, sharing the surface's ownership.
-std::shared_ptr<Texture> sharedTexture(const SurfaceRef &surface) {
-    return std::shared_ptr<Texture>(surface, texture(surface));
-}
-
 UploadAllocation upload(BlurContext &context, const void *bytes, size_t size) {
     const UploadAllocation allocation = context.uploads.allocate((size + 15) & ~size_t{15}, context.capabilities.minStorageBufferOffsetAlignment);
     if (allocation) {

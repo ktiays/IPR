@@ -108,8 +108,9 @@ vec4 blurSample(vec2 texcoord) {
 vec4 blurSampleClamped(vec2 texcoord, vec2 minUV) {
     vec4 color = textureLod(texture0, max(texcoord, minUV), 0.0);
     if ((u.hasCenter & 2) != 0) {
-        vec2 p = texcoord * vec2(textureSize(texture0, 0));
-        vec2 fade = clamp(p + 0.5, vec2(0.0), vec2(1.0));
+        vec2 size = vec2(textureSize(texture0, 0));
+        vec2 p = texcoord * size;
+        vec2 fade = clamp(p + 0.5, vec2(0.0), vec2(1.0)) * clamp(size + 0.5 - p, vec2(0.0), vec2(1.0));
         color *= fade.x * fade.y;
     }
     return color;
