@@ -55,6 +55,28 @@ def minify_wgsl(source: str) -> str:
     return ("\n".join(lines) + "\n") if lines else ""
 
 
+def raw_string_literal(text: str, delimiter: str = "IPR_WGSL", chunk: int = 16000) -> str:
+    """A raw string literal, split into concatenated pieces MSVC accepts (its literal limit is 64 KiB)."""
+    if len(text) <= chunk:
+        return f'R"{delimiter}({text}){delimiter}"'
+    pieces = []
+    buffer = ""
+    for line in text.splitlines(keepends=True):
+        while len(line) > chunk:
+            if buffer:
+                pieces.append(buffer)
+                buffer = ""
+            pieces.append(line[:chunk])
+            line = line[chunk:]
+        if buffer and len(buffer) + len(line) > chunk:
+            pieces.append(buffer)
+            buffer = ""
+        buffer += line
+    if buffer:
+        pieces.append(buffer)
+    return " ".join(f'R"{delimiter}({piece}){delimiter}"' for piece in pieces)
+
+
 def write_if_changed(path: pathlib.Path, content: str) -> None:
     encoded = content.encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,7 +103,7 @@ def main() -> None:
         text = shader_path.read_text(encoding="utf-8")
         if arguments.strip:
             text = minify_wgsl(text)
-        definitions.append(f'const char *const {variable} = R"IPR_WGSL({text})IPR_WGSL";\n')
+        definitions.append(f"const char *const {variable} = {raw_string_literal(text)};\n")
 
     body = (
         f'#include "{arguments.header}"\n\n'

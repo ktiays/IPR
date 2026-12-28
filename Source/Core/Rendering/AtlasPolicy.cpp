@@ -7,8 +7,23 @@
 #include "MaxRects/MaxRectsBinPack.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace ipr::rendering {
+
+namespace {
+
+// Returns true (leaving `*out` untouched) when `a * b` does not fit in an int.
+bool atlasAreaOverflows(int a, int b, int *out) {
+    const long long product = static_cast<long long>(a) * static_cast<long long>(b);
+    if (product > std::numeric_limits<int>::max() || product < std::numeric_limits<int>::min()) {
+        return true;
+    }
+    *out = static_cast<int>(product);
+    return false;
+}
+
+} // namespace
 
 AtlasKind atlasKindForContent(bool highPrecisionColor) {
     return highPrecisionColor ? AtlasKind::ColorHigh : AtlasKind::ColorLow;
@@ -55,7 +70,7 @@ AtlasLayout packAtlas(const std::vector<AtlasSlotRequest> &requests, int maxDime
     for (size_t index = 0; index < requests.size(); ++index) {
         const auto &request = requests[index];
         int area = 0;
-        if (request.width <= 0 || request.height <= 0 || __builtin_mul_overflow(request.width, request.height, &area)) {
+        if (request.width <= 0 || request.height <= 0 || atlasAreaOverflows(request.width, request.height, &area)) {
             layout.skipped.push_back(index);
             continue;
         }
@@ -127,7 +142,7 @@ int minimumAtlasSide(const std::vector<AtlasSlotRequest> &requests) {
     double totalArea = 0;
     for (const auto &request : requests) {
         int area = 0;
-        if (request.width <= 0 || request.height <= 0 || __builtin_mul_overflow(request.width, request.height, &area)) {
+        if (request.width <= 0 || request.height <= 0 || atlasAreaOverflows(request.width, request.height, &area)) {
             continue;
         }
         maxSide = std::max(maxSide, std::max(request.width, request.height));
@@ -171,7 +186,7 @@ AtlasPlacement placeAtlasSlots(
     for (size_t index = 0; index < requests.size(); ++index) {
         const auto &request = requests[index];
         int area = 0;
-        if (request.width <= 0 || request.height <= 0 || __builtin_mul_overflow(request.width, request.height, &area)) {
+        if (request.width <= 0 || request.height <= 0 || atlasAreaOverflows(request.width, request.height, &area)) {
             placement.skipped.push_back(index);
             continue;
         }

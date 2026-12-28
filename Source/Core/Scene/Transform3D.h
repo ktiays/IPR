@@ -12,9 +12,12 @@
 #include <simd/simd.h>
 #endif
 
-#if defined(__has_attribute) && __has_attribute(swift_name)
+#if defined(__has_attribute)
+#if __has_attribute(swift_name)
 #define IPR_TRANSFORM3D_SWIFT_NAME(_name) __attribute__((swift_name(#_name)))
-#else
+#endif
+#endif
+#ifndef IPR_TRANSFORM3D_SWIFT_NAME
 #define IPR_TRANSFORM3D_SWIFT_NAME(_name)
 #endif
 

@@ -20,6 +20,10 @@
 #include <unordered_set>
 #include <vector>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 using namespace ipr::rendering;
 using ipr::Layer;
 using ipr::Rect;

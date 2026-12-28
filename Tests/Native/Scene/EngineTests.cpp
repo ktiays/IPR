@@ -197,7 +197,11 @@ static void checkObservers() {
 int main() {
     // The observer deliveries counted here are those of a renderer drawing the model; under scene
     // commits they reach the render tree when a frame applies the commit (SceneCommitTests).
+#if defined(_MSC_VER)
+    _putenv_s("IPR_SCENE_COMMIT", "");
+#else
     unsetenv("IPR_SCENE_COMMIT");
+#endif
     try {
         checkRasterCache();
         checkObservers();

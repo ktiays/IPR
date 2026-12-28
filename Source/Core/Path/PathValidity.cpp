@@ -10,6 +10,7 @@
 #include <limits>
 #include <vector>
 
+#include "Path/ExactInt.h"
 #include "RTree/RTree.h"
 
 namespace ipr::polygon {
@@ -19,7 +20,11 @@ namespace {
 using Clipper2Lib::Path64;
 using Clipper2Lib::Paths64;
 using Clipper2Lib::Point64;
+#if defined(__SIZEOF_INT128__)
 using i128 = __int128;
+#else
+using i128 = ipr::exact::Int128;
+#endif
 
 /// An edge in doubled coordinates, so that midpoints are integers.
 struct Edge {

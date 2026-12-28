@@ -14,10 +14,17 @@
 #include <iomanip>
 #include <functional>
 #include "Path/PathValidity.h"
+#include "Path/ExactInt.h"
 
 namespace ipr::path {
 
 namespace {
+
+#if defined(__SIZEOF_INT128__)
+using i128 = __int128;
+#else
+using i128 = ipr::exact::Int128;
+#endif
 
 constexpr double kSmoothCross = 1e-9;
 constexpr size_t kMaximumStrokeVertices = 1u << 20;
@@ -85,7 +92,7 @@ void pushPositive(std::vector<std::vector<Vec2>> &out, std::vector<Vec2> poly) {
 bool boundedFoldHull(Clipper2Lib::Path64 &polygon, double gridBudget) {
     using Clipper2Lib::Point64;
     auto orientation = [](Point64 a, Point64 b, Point64 c) {
-        return (__int128)(b.x - a.x) * (c.y - a.y) - (__int128)(b.y - a.y) * (c.x - a.x);
+        return (i128)(b.x - a.x) * (c.y - a.y) - (i128)(b.y - a.y) * (c.x - a.x);
     };
     auto points = polygon;
     std::sort(points.begin(), points.end(), [](Point64 a, Point64 b) {
@@ -168,11 +175,11 @@ bool canonicalizePieces(std::vector<std::vector<Vec2>> &pieces, const Quantizer 
         if (polygon.empty()) {
             continue;
         }
-        __int128 area = 0;
+        i128 area = 0;
         for (size_t i = 0; i < polygon.size(); ++i) {
             const auto &a = polygon[i];
             const auto &b = polygon[(i + 1) % polygon.size()];
-            area += (__int128)a.x * b.y - (__int128)a.y * b.x;
+            area += (i128)a.x * b.y - (i128)a.y * b.x;
         }
         if (area < 0) {
             std::reverse(polygon.begin(), polygon.end());
@@ -188,7 +195,7 @@ bool canonicalizePieces(std::vector<std::vector<Vec2>> &pieces, const Quantizer 
                 }
             }
             for (const auto &v : polygon) {
-                if ((__int128)(b.x - a.x) * (v.y - a.y) != (__int128)(b.y - a.y) * (v.x - a.x)) {
+                if ((i128)(b.x - a.x) * (v.y - a.y) != (i128)(b.y - a.y) * (v.x - a.x)) {
                     return false;
                 }
             }

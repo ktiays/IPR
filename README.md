@@ -1,10 +1,10 @@
 # IPR
 
-**IPR** (*In-Process Rendering*) is a **Core Animation-style** cross-platform C++20 layer-tree rendering engine, bringing Core Animation's retained layer model, compositing semantics, filters, backdrops, portals, and shadows to **iOS, macOS, Android, and the Web**.
+**IPR** (*In-Process Rendering*) is a **Core Animation-style** cross-platform C++20 layer-tree rendering engine, bringing Core Animation's retained layer model, compositing semantics, filters, backdrops, portals, and shadows to **iOS, macOS, Android, Windows, and the Web**.
 
 Rather than delegating composition to an out-of-process display server, IPR composites directly inside the host application process with explicit scene commits, surface admission, pass scheduling, backdrop groups, and damage-bounded redraw — serving as the rendering engine for [UiUi](https://github.com/ktiays/UiUi) and standalone GPU-rendered apps.
 
-The engine separates rendering policy from GPU execution. `IPRCore` is a portable C++20 library with no OS or graphics API dependencies; platform backends execute the scheduled frame on **Metal** (iOS and macOS), **Vulkan** (Android), **WebGPU** (browsers and native Dawn), and **WebGL 2.0** (browsers).
+The engine separates rendering policy from GPU execution. `IPRCore` is a portable C++20 library with no OS or graphics API dependencies; platform backends execute the scheduled frame on **Metal** (iOS and macOS), **Vulkan** (Android), **WebGPU** (browsers and native Dawn, including Windows applications), and **WebGL 2.0** (browsers).
 
 ## Architecture
 
@@ -120,7 +120,19 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-This builds `IPRCore` and runs the portable native test suite (`Tests/Native`) with no graphics SDK dependency.
+This builds `IPRCore` and runs the portable native test suite (`Tests/Native`) with no graphics SDK dependency. The portable core and `IPRWebGPU` also build with MSVC.
+
+### Windows (WebGPU via Dawn)
+
+On Windows, `IPRCore` and `IPRWebGPU` build with MSVC (Visual Studio 2022 Build Tools) and CMake against a native Windows Dawn package. Point `Dawn_DIR` at the package's CMake config:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIPR_WEBGPU=ON -DDawn_DIR=<dawn>/lib/cmake/Dawn
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+This runs the native and WebGPU test suites. Applications present frames through `SurfaceOutput` with a `WGPUSurface` the host creates (for example Dawn's `WGPUSurfaceSourceWindowsHWND`); [UiUi](https://github.com/ktiays/UiUi) provides a Win32 host built on it. Dawn loads `dxil.dll`, `dxcompiler.dll` and `d3dcompiler_47.dll` from the executable's directory at run time.
 
 ### Android (Vulkan)
 
